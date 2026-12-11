@@ -51,8 +51,9 @@ pub struct AppConfig {
     pub overlay: OverlayStyle,
     /// Sensor polling interval in milliseconds.
     pub sensor_interval_ms: u64,
-    /// Keepalive resend interval in seconds for static frames.
-    pub keepalive_secs: u64,
+    /// Keepalive resend interval in milliseconds for static frames (150..=1500 ms).
+    /// Frozen Warframe SE reverts to boot logo after ~2-3 s of USB silence.
+    pub keepalive_ms: u64,
     /// Local Web Control Panel port (0 = disabled).
     pub web_port: u16,
     /// Custom path to ffmpeg.exe (empty = auto-detect).
@@ -71,7 +72,7 @@ impl Default for AppConfig {
             rotation: 0,
             overlay: OverlayStyle::Dashboard,
             sensor_interval_ms: 1000,
-            keepalive_secs: 5,
+            keepalive_ms: 500,
             web_port: 18420,
             ffmpeg_path: String::new(),
         }

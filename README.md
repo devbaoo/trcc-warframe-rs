@@ -31,7 +31,7 @@ Bản thay thế **viết bằng Rust siêu nhẹ** cho phần mềm điều khi
 
 ## Hướng dẫn sử dụng nhanh (Không cần cài Rust)
 
-1. Vào mục [**Releases**](../../releases/latest) và tải file **`trcc-warframe-rs-v0.2.0-windows-x64.zip`**.
+1. Vào mục [**Releases**](../../releases/latest) và tải file **`trcc-warframe-rs-v0.2.1-windows-x64.zip`**.
 2. **Giải nén** ra một thư mục cố định (ví dụ `C:\Tools\trcc-warframe-rs\`).
 3. Nháy đúp **`Start-TRCC-Rust.bat`**:
    * Tự động tắt bản TRCC cũ (nếu đang chạy) để nhường cổng USB WinUSB.

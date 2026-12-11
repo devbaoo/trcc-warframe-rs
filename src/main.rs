@@ -201,6 +201,7 @@ fn render_and_stream_loop(
     let mut mask_img = None;
     let mut loaded_key: Option<MediaKey> = None;
     let mut lcd: Option<WarframeLcd> = None;
+    let mut usb_errors: u32 = 0;
     let mut last_send = Instant::now() - Duration::from_secs(60);
     let mut last_overlay_draw = Instant::now() - Duration::from_secs(60);
     let mut last_connect_try = Instant::now() - Duration::from_secs(60);
@@ -283,7 +284,7 @@ fn render_and_stream_loop(
             && last_overlay_draw.elapsed()
                 >= Duration::from_millis(active_cfg.sensor_interval_ms.clamp(250, 5000));
         let keepalive_due =
-            last_send.elapsed() >= Duration::from_secs(active_cfg.keepalive_secs.max(1));
+            last_send.elapsed() >= Duration::from_millis(active_cfg.keepalive_ms.clamp(150, 1500));
 
         let need_compose = force_redraw || anim_changed || overlay_due;
         if need_compose {
@@ -312,6 +313,7 @@ fn render_and_stream_loop(
                 let t0 = Instant::now();
                 match dev.send_packet(&packet) {
                     Ok(()) => {
+                        usb_errors = 0;
                         let ms = t0.elapsed().as_millis() as u64;
                         last_frame_ms.store(ms, Ordering::Relaxed);
                         last_send = Instant::now();
@@ -321,13 +323,17 @@ fn render_and_stream_loop(
                         }
                     }
                     Err(e) => {
-                        eprintln!("[usb] Send failed ({e}), will reconnect...");
-                        if let Ok(mut st) = device_status.write() {
-                            *st = format!("Reconnecting ({e})");
-                        }
-                        lcd = None;
-                        if once {
-                            return;
+                        usb_errors += 1;
+                        eprintln!("[usb] Send failed ({usb_errors}/3: {e})");
+                        if usb_errors >= 3 || once {
+                            if let Ok(mut st) = device_status.write() {
+                                *st = format!("Reconnecting ({e})");
+                            }
+                            lcd = None;
+                            usb_errors = 0;
+                            if once {
+                                return;
+                            }
                         }
                     }
                 }

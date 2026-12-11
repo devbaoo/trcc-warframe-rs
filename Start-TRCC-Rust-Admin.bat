@@ -10,11 +10,8 @@ if not exist "%EXE%" (
     exit /b 1
 )
 
-taskkill /F /IM trcc-gui.exe >nul 2>&1
-taskkill /F /IM trcc.exe >nul 2>&1
-taskkill /F /IM trcc-warframe-rs.exe >nul 2>&1
-timeout /t 1 /nobreak >nul
+rem Chay quyen Admin: tu tat phien cu (ke ca phien Admin) roi khoi dong lai
+powershell -NoProfile -Command "Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -Command \"Get-Process trcc-gui,trcc,trcc-warframe-rs -EA 0 | Where-Object { $_.SessionId -ne 0 } | Stop-Process -Force -EA 0; Start-Sleep -Milliseconds 500; Start-Process -FilePath ''%EXE%'' -WorkingDirectory ''%~dp0'' -WindowStyle Hidden\"'"
 
-powershell -NoProfile -Command "Start-Process -FilePath '%EXE%' -WorkingDirectory '%~dp0' -Verb RunAs -WindowStyle Hidden"
 timeout /t 2 /nobreak >nul
 start "" "http://127.0.0.1:18420"

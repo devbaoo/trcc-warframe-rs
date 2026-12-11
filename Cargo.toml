@@ -1,6 +1,6 @@
 [package]
 name = "trcc-warframe-rs"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Ultra-lightweight Rust daemon & tray controller for Thermalright Frozen Warframe SE (0416:5302)"
 
