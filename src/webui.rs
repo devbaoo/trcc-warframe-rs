@@ -33,6 +33,7 @@ pub struct WebState {
 
 #[derive(Serialize)]
 struct StatusDto {
+    version: &'static str,
     device: String,
     media_error: Option<String>,
     frame_ms: u64,
@@ -109,6 +110,7 @@ fn handle_request(mut req: Request, state: &WebState) {
         }
         (&Method::Get, "/api/status") => {
             let dto = StatusDto {
+                version: env!("CARGO_PKG_VERSION"),
                 device: state
                     .device_status
                     .read()
@@ -488,7 +490,7 @@ const INDEX_HTML: &str = r#"<!DOCTYPE html>
 <body>
 <div class="wrap">
   <header>
-    <h1>TRCC Warframe RS <span style="font-weight:400;color:#64748b;font-size:13px">0416:5302 · 320×240</span></h1>
+    <h1>TRCC Warframe RS <span id="ver" style="font-weight:400;color:#64748b;font-size:13px">0416:5302 · 320×240</span></h1>
     <div class="badges">
       <div id="usb-ms" class="badge info">USB: -- ms</div>
       <div id="dev" class="badge">Connecting...</div>
@@ -695,6 +697,7 @@ async function poll() {
     const r = await fetch('/api/status');
     const d = await r.json();
     document.getElementById('dev').textContent = d.device;
+    if (d.version) document.getElementById('ver').textContent = `v${d.version} · 0416:5302 · 320×240`;
     document.getElementById('usb-ms').textContent = `USB: ${d.frame_ms} ms/frame`;
 
     const s = d.sensors;
