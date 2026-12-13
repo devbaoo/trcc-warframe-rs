@@ -1,6 +1,8 @@
 //! `trcc-warframe-rs`: Ultra-lightweight Rust controller & system tray daemon
 //! for Thermalright Frozen Warframe SE (`0416:5302`, 320x240 RGB565).
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod config;
 mod media;
 mod overlay;
