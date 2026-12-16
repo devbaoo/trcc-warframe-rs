@@ -1,9 +1,15 @@
-//! Media decoder supporting static images, animated GIFs, TRCC theme folders,
+//! Media decoder supporting static images, animated GIFs, animated WebPs, TRCC theme folders,
 //! and streaming MP4/WebM/MKV/MOV/AVI videos via `ffmpeg.exe` into a single 230 KB buffer.
+//!
+//! v0.3.0 upgrades:
+//! - Animated WebP support (`WebPDecoder::has_animation`)
+//! - Drift-free frame scheduling (`next_at += delay` instead of `now + delay`)
+//! - Zero-CPU pre-encoded Type-2 USB packet cache for GIF/WebP when overlay is off
 
 use crate::config::{clean_path_str, FitMode};
-use crate::protocol::{RGB888_LEN, SCREEN_H, SCREEN_W};
+use crate::protocol::{encode_frame_into, FRAME_PACKET_LEN, RGB888_LEN, SCREEN_H, SCREEN_W};
 use image::codecs::gif::GifDecoder;
+use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
 use image::{AnimationDecoder, DynamicImage, GenericImageView, ImageReader, RgbaImage};
 use std::io::Read;
@@ -17,16 +23,23 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+pub struct PreEncodedCache {
+    pub brightness: u8,
+    pub rotation: u16,
+    pub packets: Vec<Box<[u8; FRAME_PACKET_LEN]>>,
+}
+
 pub enum MediaSource {
     /// Clean dark gradient fallback when no media path is configured.
     Gradient(Vec<u8>),
     /// Single decoded 320x240 RGB888 frame (230 KB).
     Static { rgb: Vec<u8> },
-    /// Pre-decoded small GIF frames (kept compact at 320x240 RGB888).
-    Gif {
+    /// Pre-decoded animated GIF or animated WebP frames with optional pre-encoded USB packets.
+    Animated {
         frames: Vec<(Vec<u8>, Duration)>,
         index: usize,
         next_at: Instant,
+        pre_encoded: Option<PreEncodedCache>,
     },
     /// Zero-bloat streaming video piped from ffmpeg.exe (1 single 230 KB buffer in RAM!).
     VideoStream {
@@ -45,8 +58,6 @@ pub enum MediaSource {
 }
 
 impl MediaSource {
-    /// Load any image, GIF, video, or TRCC theme directory.
-    /// Also returns an optional RGBA alpha mask (e.g. `01.png` inside a TRCC theme folder).
     pub fn open(
         media_path: &str,
         explicit_mask: &str,
@@ -67,7 +78,6 @@ impl MediaSource {
             return Err(format!("Không tìm thấy đường dẫn: {cleaned}"));
         }
 
-        // TRCC Theme folder support (00.png + optional 01.png mask, or video)
         if path.is_dir() {
             if mask_img.is_none() {
                 let theme_mask = path.join("01.png");
@@ -82,6 +92,7 @@ impl MediaSource {
                 "bg.png",
                 "bg.jpg",
                 "bg.gif",
+                "bg.webp",
                 "bg.mp4",
             ] {
                 let p = path.join(candidate);
@@ -111,7 +122,7 @@ impl MediaSource {
         match ext.as_str() {
             "mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" | "flv" => {
                 let ffmpeg_exe = find_ffmpeg(custom_ffmpeg).ok_or_else(|| {
-                    "Không tìm thấy ffmpeg.exe (cần ffmpeg trên PATH hoặc C:\\Program Files\\TRCC\\ffmpeg.exe)".to_string()
+                    "Không tìm thấy ffmpeg.exe (cần ffmpeg trên PATH hoặc C:\\Users\\Admin\\.local\\bin\\ffmpeg.exe)".to_string()
                 })?;
                 let mut stream = Self::VideoStream {
                     path: path.to_path_buf(),
@@ -127,7 +138,6 @@ impl MediaSource {
                     failed: false,
                 };
                 stream.respawn_ffmpeg()?;
-                // Immediately verify we can read the very first frame
                 if let Self::VideoStream {
                     stdout: Some(ref mut out),
                     ref mut frame_buf,
@@ -144,9 +154,8 @@ impl MediaSource {
                 Ok((stream, mask_img))
             }
             "gif" => {
-                // Stream large GIFs (> 4 MB) via ffmpeg so RAM stays flat at ~230 KB
                 let file_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-                if file_len > 4 * 1024 * 1024 {
+                if file_len > 8 * 1024 * 1024 {
                     if let Some(ffmpeg_exe) = find_ffmpeg(custom_ffmpeg) {
                         let mut stream = Self::VideoStream {
                             path: path.to_path_buf(),
@@ -171,34 +180,50 @@ impl MediaSource {
                 let decoder = GifDecoder::new(std::io::BufReader::new(file))
                     .map_err(|e| format!("GIF không hợp lệ: {e}"))?;
                 let mut decoded = Vec::new();
-                for frame_res in decoder.into_frames().take(180) {
+                for frame_res in decoder.into_frames().take(240) {
                     let frame = frame_res.map_err(|e| format!("Lỗi giải mã khung GIF: {e}"))?;
                     let (num, den) = frame.delay().numer_denom_ms();
-                    // Standard GIF spec: delay 0 defaults to 100ms (10 FPS)
                     let ms = if den == 0 || num == 0 {
                         100
                     } else {
-                        (num / den).max(33)
+                        (num / den).max(25)
                     };
                     let dyn_img = DynamicImage::ImageRgba8(frame.into_buffer());
                     let rgb = resize_to_canvas(&dyn_img, fit);
                     decoded.push((rgb, Duration::from_millis(ms as u64)));
                 }
-                if decoded.is_empty() {
-                    return Err("File GIF không có khung hình nào".to_string());
+                Self::finish_animated(decoded, mask_img)
+            }
+            "webp" => {
+                let file = std::fs::File::open(path)
+                    .map_err(|e| format!("Không mở được WebP {}: {e}", path.display()))?;
+                let decoder = WebPDecoder::new(std::io::BufReader::new(file))
+                    .map_err(|e| format!("WebP không hợp lệ: {e}"))?;
+                if decoder.has_animation() {
+                    let mut decoded = Vec::new();
+                    for frame_res in decoder.into_frames().take(240) {
+                        let frame =
+                            frame_res.map_err(|e| format!("Lỗi giải mã khung WebP: {e}"))?;
+                        let (num, den) = frame.delay().numer_denom_ms();
+                        let ms = if den == 0 || num == 0 {
+                            100
+                        } else {
+                            (num / den).max(25)
+                        };
+                        let dyn_img = DynamicImage::ImageRgba8(frame.into_buffer());
+                        let rgb = resize_to_canvas(&dyn_img, fit);
+                        decoded.push((rgb, Duration::from_millis(ms as u64)));
+                    }
+                    return Self::finish_animated(decoded, mask_img);
                 }
-                if decoded.len() == 1 {
-                    let (rgb, _) = decoded.remove(0);
-                    return Ok((Self::Static { rgb }, mask_img));
-                }
-                Ok((
-                    Self::Gif {
-                        frames: decoded,
-                        index: 0,
-                        next_at: Instant::now(),
-                    },
-                    mask_img,
-                ))
+                let img = ImageReader::open(path)
+                    .map_err(|e| format!("Không mở được ảnh {}: {e}", path.display()))?
+                    .with_guessed_format()
+                    .map_err(|e| format!("Không nhận diện được định dạng ảnh: {e}"))?
+                    .decode()
+                    .map_err(|e| format!("Lỗi giải mã ảnh: {e}"))?;
+                let rgb = resize_to_canvas(&img, fit);
+                Ok((Self::Static { rgb }, mask_img))
             }
             _ => {
                 let img = ImageReader::open(path)
@@ -213,22 +238,107 @@ impl MediaSource {
         }
     }
 
-    /// Return the current 320x240 RGB888 frame (230,400 bytes) and whether it changed.
-    pub fn current_frame(&mut self) -> (&[u8], bool) {
+    fn finish_animated(
+        mut decoded: Vec<(Vec<u8>, Duration)>,
+        mask_img: Option<RgbaImage>,
+    ) -> Result<(Self, Option<RgbaImage>), String> {
+        if decoded.is_empty() {
+            return Err("File ảnh động không có khung hình nào".to_string());
+        }
+        if decoded.len() == 1 {
+            let (rgb, _) = decoded.remove(0);
+            return Ok((Self::Static { rgb }, mask_img));
+        }
+        let first_delay = decoded[0].1;
+        Ok((
+            Self::Animated {
+                frames: decoded,
+                index: 0,
+                next_at: Instant::now() + first_delay,
+                pre_encoded: None,
+            },
+            mask_img,
+        ))
+    }
+
+    pub fn is_animated(&self) -> bool {
+        matches!(self, Self::Animated { .. } | Self::VideoStream { .. })
+    }
+
+    /// Pre-encode all frames of a compact Animated GIF/WebP into Type-2 USB packets
+    /// so playback with `overlay == Off` costs 0% CPU per frame!
+    pub fn ensure_pre_encoded(&mut self, brightness: u8, rotation: u16) {
+        if let Self::Animated {
+            frames,
+            pre_encoded,
+            ..
+        } = self
+        {
+            if frames.len() > 140 {
+                *pre_encoded = None;
+                return;
+            }
+            if let Some(cache) = pre_encoded {
+                if cache.brightness == brightness && cache.rotation == rotation {
+                    return;
+                }
+            }
+            let mut packets = Vec::with_capacity(frames.len());
+            for (rgb, _) in frames.iter() {
+                let mut pkt = Box::new([0u8; FRAME_PACKET_LEN]);
+                encode_frame_into(rgb, brightness, rotation, &mut pkt);
+                packets.push(pkt);
+            }
+            *pre_encoded = Some(PreEncodedCache {
+                brightness,
+                rotation,
+                packets,
+            });
+        }
+    }
+
+    pub fn clear_pre_encoded(&mut self) {
+        if let Self::Animated { pre_encoded, .. } = self {
+            *pre_encoded = None;
+        }
+    }
+
+    /// Return pre-encoded USB packet for the current animated frame if cached.
+    pub fn current_pre_encoded(&self) -> Option<&[u8; FRAME_PACKET_LEN]> {
+        if let Self::Animated {
+            index,
+            pre_encoded: Some(cache),
+            ..
+        } = self
+        {
+            cache.packets.get(*index).map(|b| &**b)
+        } else {
+            None
+        }
+    }
+
+    /// Advance animation clock drift-free and return whether the frame changed.
+    pub fn advance(&mut self) -> bool {
         let now = Instant::now();
         let mut changed = false;
         let mut need_respawn = false;
 
         match self {
             Self::Gradient(_) | Self::Static { .. } => {}
-            Self::Gif {
+            Self::Animated {
                 frames,
                 index,
                 next_at,
+                ..
             } => {
                 if now >= *next_at {
-                    *index = (*index + 1) % frames.len();
-                    *next_at = now + frames[*index].1;
+                    if now.saturating_duration_since(*next_at) > Duration::from_millis(250) {
+                        *index = (*index + 1) % frames.len();
+                        *next_at = now + frames[*index].1;
+                    } else {
+                        *index = (*index + 1) % frames.len();
+                        *next_at += frames[*index].1;
+                    }
                     changed = true;
                 }
             }
@@ -242,7 +352,11 @@ impl MediaSource {
                 ..
             } => {
                 if !*failed && now >= *next_at {
-                    *next_at = now + *frame_interval;
+                    if now.saturating_duration_since(*next_at) > Duration::from_millis(250) {
+                        *next_at = now + *frame_interval;
+                    } else {
+                        *next_at += *frame_interval;
+                    }
                     if let Some(ref mut out) = stdout {
                         if out.read_exact(frame_buf).is_ok() {
                             *consecutive_failures = 0;
@@ -282,20 +396,22 @@ impl MediaSource {
             }
         }
 
-        let slice = match self {
-            Self::Gradient(buf) => buf.as_slice(),
-            Self::Static { rgb } => rgb.as_slice(),
-            Self::Gif { frames, index, .. } => frames[*index].0.as_slice(),
-            Self::VideoStream { frame_buf, .. } => frame_buf.as_slice(),
-        };
-        (slice, changed)
+        changed
     }
 
-    /// Time until next animation frame (None for static images).
+    pub fn current_rgb(&self) -> &[u8] {
+        match self {
+            Self::Gradient(buf) => buf.as_slice(),
+            Self::Static { rgb } => rgb.as_slice(),
+            Self::Animated { frames, index, .. } => frames[*index].0.as_slice(),
+            Self::VideoStream { frame_buf, .. } => frame_buf.as_slice(),
+        }
+    }
+
     pub fn next_frame_delay(&self) -> Option<Duration> {
         let now = Instant::now();
         match self {
-            Self::Gif { next_at, .. } => Some(next_at.saturating_duration_since(now)),
+            Self::Animated { next_at, .. } => Some(next_at.saturating_duration_since(now)),
             Self::VideoStream {
                 next_at, failed, ..
             } if !failed => Some(next_at.saturating_duration_since(now)),
@@ -388,10 +504,6 @@ fn find_ffmpeg(custom: &str) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let trcc_ffmpeg = PathBuf::from(r"C:\Program Files\TRCC\ffmpeg.exe");
-    if trcc_ffmpeg.exists() {
-        return Some(trcc_ffmpeg);
-    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let local = dir.join("ffmpeg.exe");
@@ -399,6 +511,16 @@ fn find_ffmpeg(custom: &str) -> Option<PathBuf> {
                 return Some(local);
             }
         }
+    }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let p = PathBuf::from(profile).join(".local").join("bin").join("ffmpeg.exe");
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let trcc_ffmpeg = PathBuf::from(r"C:\Program Files\TRCC\ffmpeg.exe");
+    if trcc_ffmpeg.exists() {
+        return Some(trcc_ffmpeg);
     }
     if let Ok(path_env) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_env) {

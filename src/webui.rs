@@ -7,6 +7,7 @@
 //! - Live 320x240 LCD preview (`GET /api/preview.bmp`) and real-time sensor telemetry
 
 use crate::config::{clean_path_str, AppConfig, FitMode, OverlayStyle};
+use crate::logger::{log_err, log_info, read_recent_logs};
 use crate::overlay::encode_preview_bmp;
 use crate::protocol::RGB888_LEN;
 use crate::sensors::SensorSnapshot;
@@ -15,16 +16,24 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 const MAX_UPLOAD_BYTES: u64 = 150 * 1024 * 1024; // 150 MB
+
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
 
 pub struct WebState {
     pub config: Arc<RwLock<AppConfig>>,
     pub config_dirty: Arc<AtomicBool>,
     pub sensors: Arc<RwLock<SensorSnapshot>>,
     pub last_canvas: Arc<RwLock<Box<[u8; RGB888_LEN]>>>,
+    pub last_preview_ts: Arc<AtomicU64>,
     pub device_status: Arc<RwLock<String>>,
     pub media_error: Arc<RwLock<Option<String>>>,
     pub last_frame_ms: Arc<AtomicU64>,
@@ -74,11 +83,11 @@ pub fn spawn_web_server(port: u16, state: Arc<WebState>) -> Option<std::thread::
     let server = match Server::http(&addr) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[webui] Failed to bind {addr}: {e}");
+            log_err(&format!("[webui] Failed to bind {addr}: {e}"));
             return None;
         }
     };
-    eprintln!("[webui] Control panel listening on http://{addr}");
+    log_info(&format!("[webui] Control panel listening on http://{addr}"));
 
     Some(std::thread::spawn(move || {
         while state.running.load(Ordering::Relaxed) {
@@ -132,6 +141,9 @@ fn handle_request(mut req: Request, state: &WebState) {
             respond_json(req, 200, &dto);
         }
         (&Method::Get, "/api/preview.bmp") => {
+            state
+                .last_preview_ts
+                .store(now_unix_secs(), Ordering::Relaxed);
             let bmp = state
                 .last_canvas
                 .read()
@@ -141,6 +153,10 @@ fn handle_request(mut req: Request, state: &WebState) {
                 .with_header(Header::from_bytes("Content-Type", "image/bmp").unwrap())
                 .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
             let _ = req.respond(resp);
+        }
+        (&Method::Get, "/api/logs") => {
+            let lines = read_recent_logs(80);
+            respond_json(req, 200, &serde_json::json!({ "lines": lines }));
         }
         (&Method::Get, "/api/library") => {
             let items = scan_library();

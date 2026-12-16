@@ -17,7 +17,7 @@ Bản thay thế **viết bằng Rust siêu nhẹ** cho phần mềm điều khi
 * **Chạy ngầm System Tray + Web Control Panel (`http://127.0.0.1:18420`):** không tốn RAM nuôi cửa sổ Qt6/Electron khi đóng; click đúp icon khay hệ thống để mở giao diện điều khiển bất cứ lúc nào.
 * **Hỗ trợ mọi định dạng Media:**
   * Ảnh tĩnh: `PNG`, `JPG`, `BMP`, `WebP`
-  * Ảnh động: `GIF`
+  * Ảnh động: `GIF`, **`WebP` động** *(pre-encode sẵn gói USB khi tắt Overlay → 0% CPU mỗi khung hình, cực mượt)*
   * Video: `MP4`, `WebM`, `MKV`, `MOV`, `AVI` *(stream trực tiếp qua pipe `ffmpeg.exe` vào đúng 1 buffer `230 KB`, không bung hàng trăm ảnh `.bmp`)*
   * Thư mục Theme TRCC có sẵn (`theme320240/Theme1`… kèm lớp mask `01.png`)
 * **Kéo thả & Tải file trực tiếp trên trình duyệt** + **Thư viện nhanh** đổi hình/theme trong 1 click.
@@ -31,12 +31,13 @@ Bản thay thế **viết bằng Rust siêu nhẹ** cho phần mềm điều khi
 
 ## Hướng dẫn sử dụng nhanh (Không cần cài Rust)
 
-1. Vào mục [**Releases**](../../releases/latest) và tải file **`trcc-warframe-rs-v0.2.3-windows-x64.zip`**.
+1. Vào mục [**Releases**](../../releases/latest) và tải file **`trcc-warframe-rs-v0.3.0-windows-x64.zip`**.
 2. **Giải nén** ra một thư mục cố định (ví dụ `C:\Tools\trcc-warframe-rs\`).
-3. Nháy đúp **`Start-TRCC-Rust.bat`**:
-   * Tự động tắt bản TRCC cũ (nếu đang chạy) để nhường cổng USB WinUSB.
-   * Chạy ngầm ở **System Tray** và tự mở trang điều khiển **`http://127.0.0.1:18420`**.
-4. *(Tùy chọn)* Nháy đúp **`Install-Autostart.bat`** để tự khởi động cùng Windows (nhớ tắt Autostart của TRCC cũ để tránh xung đột USB).
+3. **Khuyên dùng — Hiện GIF ngay từ màn hình khóa (trước khi nhập mật khẩu Windows):**
+   * Nháy đúp **`Install-Boot-Autostart.bat`** (bấm **Yes** ở hộp thoại UAC 1 lần duy nhất).
+   * Tự cài vào `C:\ProgramData\TRCC-Warframe-RS\`, đăng ký chạy ngay lúc Windows khởi động dưới quyền `SYSTEM` → **hiện GIF ngay trước màn hình đăng nhập**, **tự đọc nhiệt độ CPU Intel qua PawnIO không bao giờ hỏi UAC**, **không bị tắt khi khóa máy (`Win + L`)**, và **tự hồi phục nếu có sự cố**.
+   * Giao diện điều khiển luôn mở được tại **`http://127.0.0.1:18420`** (kèm icon Tray Remote nhẹ ở khay hệ thống).
+4. *(Hoặc chạy thủ công không cài Boot Task)* Nháy đúp **`Start-TRCC-Rust.bat`** hoặc **`Start-TRCC-Rust-Admin.bat`**.
 
 ### Lưu ý nhỏ
 * **Driver WinUSB:** Máy đã từng cài TRCC hoặc cài driver WinUSB cho thiết bị `0416:5302` (`MI_01`) sẽ chạy ngay lập tức.

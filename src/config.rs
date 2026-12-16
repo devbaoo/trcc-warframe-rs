@@ -2,6 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::OnceLock;
+
+static CUSTOM_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Override the data/config directory (used by pre-login Boot Task running as SYSTEM).
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = CUSTOM_DATA_DIR.set(dir);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -34,14 +43,13 @@ pub enum FitMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    /// Path to image (png/jpg/bmp/webp), GIF, video (mp4/webm/mkv/mov/avi),
+    /// Path to image (png/jpg/bmp/webp), GIF, animated WebP, video (mp4/webm/mkv/mov/avi),
     /// or a TRCC theme directory (containing `00.png` and optional `01.png`).
-    /// Empty string = clean dark gradient background.
     pub media_path: String,
     /// Optional transparent PNG mask overlay (e.g. TRCC `01.png`).
     pub mask_path: String,
     pub fit_mode: FitMode,
-    /// Target FPS for GIF/video playback (1..=30).
+    /// Target FPS for video playback (1..=30).
     pub fps: u32,
     /// LCD brightness (5..=100).
     pub brightness: u8,
@@ -52,7 +60,6 @@ pub struct AppConfig {
     /// Sensor polling interval in milliseconds.
     pub sensor_interval_ms: u64,
     /// Keepalive resend interval in milliseconds for static frames (150..=1500 ms).
-    /// Frozen Warframe SE reverts to boot logo after ~2-3 s of USB silence.
     pub keepalive_ms: u64,
     /// Local Web Control Panel port (0 = disabled).
     pub web_port: u16,
@@ -90,6 +97,10 @@ pub fn clean_path_str(raw: &str) -> String {
 
 impl AppConfig {
     pub fn app_dir() -> PathBuf {
+        if let Some(custom) = CUSTOM_DATA_DIR.get() {
+            let _ = std::fs::create_dir_all(custom);
+            return custom.clone();
+        }
         if let Ok(appdata) = std::env::var("APPDATA") {
             let dir = PathBuf::from(appdata).join("trcc-warframe-rs");
             let _ = std::fs::create_dir_all(&dir);
@@ -106,6 +117,10 @@ impl AppConfig {
 
     pub fn config_path() -> PathBuf {
         Self::app_dir().join("config.toml")
+    }
+
+    pub fn log_path() -> PathBuf {
+        Self::app_dir().join("trcc.log")
     }
 
     pub fn load() -> Self {
