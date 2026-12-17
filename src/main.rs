@@ -24,7 +24,7 @@ use libloading::Library;
 use logger::{init_logging, log_err, log_info};
 use media::MediaSource;
 use overlay::OverlayRenderer;
-use protocol::{encode_frame_into, WarframeLcd, FRAME_PACKET_LEN, RGB888_LEN};
+use protocol::{encode_frame_into, SendError, WarframeLcd, FRAME_PACKET_LEN, RGB888_LEN};
 use sensors::{spawn_sensor_thread, SensorSnapshot};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -469,7 +469,8 @@ fn render_and_stream_loop(
         }
 
         if need_compose || keepalive_due {
-            if let Some(ref dev) = lcd {
+            let mut drop_lcd = false;
+            if let Some(ref mut dev) = lcd {
                 let pkt_to_send: &[u8; FRAME_PACKET_LEN] = pre_pkt.unwrap_or(&packet);
                 let t0 = Instant::now();
                 match dev.send_packet(pkt_to_send) {
@@ -483,23 +484,35 @@ fn render_and_stream_loop(
                             return;
                         }
                     }
-                    Err(e) => {
+                    Err(SendError::Fatal(e)) => {
+                        log_err(&format!("[usb] Fatal send error: {e}"));
+                        if let Ok(mut st) = device_status.write() {
+                            *st = format!("Reconnecting ({e})");
+                        }
+                        drop_lcd = true;
+                    }
+                    Err(SendError::Transient(e)) => {
                         usb_errors += 1;
                         log_err(&format!("[usb] Send failed ({usb_errors}/3: {e})"));
                         if usb_errors >= 3 || once {
                             if let Ok(mut st) = device_status.write() {
                                 *st = format!("Reconnecting ({e})");
                             }
-                            lcd = None;
-                            usb_errors = 0;
-                            if once {
-                                return;
-                            }
+                            drop_lcd = true;
+                        } else {
+                            std::thread::sleep(Duration::from_millis(120));
                         }
                     }
                 }
             } else if once {
                 return;
+            }
+            if drop_lcd {
+                lcd = None;
+                usb_errors = 0;
+                if once {
+                    return;
+                }
             }
         }
 
