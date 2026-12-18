@@ -69,7 +69,7 @@ if exist "%SRC_DIR%ffmpeg.exe" (
 
 echo [3/4] Dang ky Windows Boot Task (chay ngay khi bat may, truoc man hinh nhap mat khau)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$action = New-ScheduledTaskAction -Execute '%INSTALL_DIR%\trcc-warframe-rs.exe' -Argument '--headless --data-dir \"%USER_DATA_DIR%\"' -WorkingDirectory '%INSTALL_DIR%';" ^
+  "$action = New-ScheduledTaskAction -Execute '%INSTALL_DIR%\trcc-warframe-rs.exe' -Argument '--watchdog --data-dir \"%USER_DATA_DIR%\"' -WorkingDirectory '%INSTALL_DIR%';" ^
   "$trigger = New-ScheduledTaskTrigger -AtStartup;" ^
   "$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest;" ^
   "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew;" ^

@@ -39,7 +39,9 @@ use webui::{now_unix_secs, spawn_web_server, WebState};
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut headless = false;
+    let mut watchdog = false;
     let mut once = false;
+    let mut cli_data_dir: Option<String> = None;
     let mut cli_media: Option<String> = None;
     let mut cli_overlay: Option<OverlayStyle> = None;
     let mut cli_brightness: Option<u8> = None;
@@ -49,6 +51,10 @@ fn main() {
     while i < args.len() {
         match args[i].as_str() {
             "--headless" => headless = true,
+            "--watchdog" => {
+                watchdog = true;
+                headless = true;
+            }
             "--once" => {
                 once = true;
                 headless = true;
@@ -57,6 +63,7 @@ fn main() {
                 i += 1;
                 let dir = clean_path_str(&args[i]);
                 if !dir.is_empty() {
+                    cli_data_dir = Some(dir.clone());
                     set_data_dir(PathBuf::from(dir));
                 }
             }
@@ -97,6 +104,14 @@ fn main() {
     }
 
     init_logging();
+
+    // Supervising watchdog mode (used by Boot Task): spawns a `--headless` child process
+    // and automatically respawns it in 3 seconds if a Windows/USB driver fault ever kills it.
+    if watchdog {
+        run_watchdog(cli_data_dir.as_deref());
+        return;
+    }
+
     log_info(&format!(
         "Starting trcc-warframe-rs v{} (headless={}, data_dir={})",
         env!("CARGO_PKG_VERSION"),
@@ -523,6 +538,70 @@ fn render_and_stream_loop(
         };
         if !sleep_dur.is_zero() {
             std::thread::sleep(sleep_dur);
+        }
+    }
+}
+
+fn run_watchdog(data_dir: Option<&str>) {
+    log_info(&format!(
+        "[watchdog] Starting supervisor v{} (data_dir={})",
+        env!("CARGO_PKG_VERSION"),
+        AppConfig::app_dir().display()
+    ));
+
+    let running = Arc::new(AtomicBool::new(true));
+    {
+        let running = Arc::clone(&running);
+        let _ = ctrlc::set_handler(move || {
+            running.store(false, Ordering::SeqCst);
+        });
+    }
+
+    let Ok(exe) = std::env::current_exe() else {
+        log_err("[watchdog] Could not resolve current_exe");
+        return;
+    };
+
+    while running.load(Ordering::Relaxed) {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("--headless");
+        if let Some(dir) = data_dir {
+            cmd.arg("--data-dir").arg(dir);
+        }
+        match cmd.spawn() {
+            Ok(mut child) => {
+                log_info(&format!("[watchdog] Spawned worker PID={}", child.id()));
+                loop {
+                    if !running.load(Ordering::Relaxed) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        log_info("[watchdog] Supervisor stopped cleanly");
+                        return;
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            log_err(&format!(
+                                "[watchdog] Worker exited with {status} — restarting in 3s..."
+                            ));
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(Duration::from_millis(500)),
+                        Err(e) => {
+                            log_err(&format!("[watchdog] try_wait error: {e}"));
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                log_err(&format!("[watchdog] Failed to spawn worker: {e}"));
+            }
+        }
+        for _ in 0..30 {
+            if !running.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
