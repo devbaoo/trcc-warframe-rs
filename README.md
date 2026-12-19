@@ -31,7 +31,7 @@ Bản thay thế **viết bằng Rust siêu nhẹ** cho phần mềm điều khi
 
 ## Hướng dẫn sử dụng nhanh (Không cần cài Rust)
 
-1. Vào mục [**Releases**](../../releases/latest) và tải file **`trcc-warframe-rs-v0.3.2-windows-x64.zip`**.
+1. Vào mục [**Releases**](../../releases/latest) và tải file **`trcc-warframe-rs-v0.3.3-windows-x64.zip`**.
 2. **Giải nén** ra một thư mục cố định (ví dụ `C:\Tools\trcc-warframe-rs\`).
 3. **Khuyên dùng — Hiện GIF ngay từ màn hình khóa (trước khi nhập mật khẩu Windows):**
    * Nháy đúp **`Install-Boot-Autostart.bat`** (bấm **Yes** ở hộp thoại UAC 1 lần duy nhất).

@@ -72,7 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$action = New-ScheduledTaskAction -Execute '%INSTALL_DIR%\trcc-warframe-rs.exe' -Argument '--watchdog --data-dir \"%USER_DATA_DIR%\"' -WorkingDirectory '%INSTALL_DIR%';" ^
   "$trigger = New-ScheduledTaskTrigger -AtStartup;" ^
   "$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest;" ^
-  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew;" ^
+  "$settings = New-ScheduledTaskSettingsSet -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew;" ^
   "Register-ScheduledTask -TaskName 'TRCC-Warframe-RS-Boot' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null;" ^
   "Start-ScheduledTask -TaskName 'TRCC-Warframe-RS-Boot';" ^
   "Start-Sleep -Seconds 2;" ^

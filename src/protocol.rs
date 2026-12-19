@@ -383,7 +383,7 @@ impl WarframeLcd {
                     chunk.as_ptr() as *mut c_uchar,
                     CHUNK_SIZE as c_int,
                     &mut transferred,
-                    500,
+                    1000,
                 )
             };
             if rc != 0 || (transferred as usize) < CHUNK_SIZE {

@@ -108,9 +108,12 @@ fn main() {
     // Supervising watchdog mode (used by Boot Task): spawns a `--headless` child process
     // and automatically respawns it in 3 seconds if a Windows/USB driver fault ever kills it.
     if watchdog {
+        configure_realtime_process_qos();
         run_watchdog(cli_data_dir.as_deref());
         return;
     }
+
+    configure_realtime_process_qos();
 
     log_info(&format!(
         "Starting trcc-warframe-rs v{} (headless={}, data_dir={})",
@@ -319,6 +322,64 @@ fn boost_current_thread_priority() {
         let h = windows_sys::Win32::System::Threading::GetCurrentThread();
         // THREAD_PRIORITY_ABOVE_NORMAL = 1
         windows_sys::Win32::System::Threading::SetThreadPriority(h, 1);
+    }
+}
+
+/// Escape Windows Task Scheduler's default Priority 7 throttling:
+/// - Elevates process class from BELOW_NORMAL (6) to ABOVE_NORMAL (10)
+/// - Disables Windows 11 EcoQoS / Efficiency Mode (`ProcessPowerThrottling`)
+/// - Restores `MEMORY_PRIORITY_NORMAL` (5) so Windows stops paging out GIF frames
+fn configure_realtime_process_qos() {
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, SetPriorityClass, SetProcessInformation, ABOVE_NORMAL_PRIORITY_CLASS,
+        MEMORY_PRIORITY_NORMAL, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    };
+
+    #[repr(C)]
+    struct PowerThrottlingState {
+        version: u32,
+        control_mask: u32,
+        state_mask: u32,
+    }
+
+    #[repr(C)]
+    struct MemoryPriorityInfo {
+        memory_priority: u32,
+    }
+
+    unsafe {
+        let proc = GetCurrentProcess();
+        let prio_ok = SetPriorityClass(proc, ABOVE_NORMAL_PRIORITY_CLASS) != 0;
+
+        // ProcessPowerThrottling = 4: explicitly opt OUT of EcoQoS / E-core throttling
+        let mut pwr = PowerThrottlingState {
+            version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            control_mask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            state_mask: 0,
+        };
+        let pwr_ok = SetProcessInformation(
+            proc,
+            4, // ProcessPowerThrottling
+            &mut pwr as *mut _ as *const c_void,
+            std::mem::size_of::<PowerThrottlingState>() as u32,
+        ) != 0;
+
+        // ProcessMemoryPriority = 0: prevent aggressive working-set trimming / page faults
+        let mut mem = MemoryPriorityInfo {
+            memory_priority: MEMORY_PRIORITY_NORMAL,
+        };
+        let mem_ok = SetProcessInformation(
+            proc,
+            0, // ProcessMemoryPriority
+            &mut mem as *mut _ as *const c_void,
+            std::mem::size_of::<MemoryPriorityInfo>() as u32,
+        ) != 0;
+
+        log_info(&format!(
+            "[qos] Configured process QoS: AboveNormal={prio_ok}, EcoQoS_Off={pwr_ok}, MemNormal={mem_ok}"
+        ));
     }
 }
 
