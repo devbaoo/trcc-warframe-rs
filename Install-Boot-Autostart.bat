@@ -7,7 +7,7 @@ if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%" >nul 2>&1
 
 net session >nul 2>&1
 if %errorlevel% neq 0 (
-    rem Save current user's paths before elevating to Administrator/SYSTEM (avoids quote escaping issues)
+    rem Save current user's paths before elevating to Administrator/SYSTEM
     (
         echo %APPDATA%\trcc-warframe-rs
         echo %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup
@@ -48,14 +48,21 @@ if not exist "%SRC_EXE%" (
     exit /b 1
 )
 
-echo [1/4] Dung phien cu...
+echo [1/4] Dung hoan toan phien cu va doi nha cong 18420...
+schtasks /Change /TN "TRCC-Warframe-RS-Boot" /DISABLE >nul 2>&1
 schtasks /End /TN "TRCC-Warframe-RS-Boot" >nul 2>&1
-taskkill /F /IM trcc-warframe-rs.exe >nul 2>&1
+taskkill /F /T /IM trcc-warframe-rs.exe >nul 2>&1
+powershell -NoProfile -Command "for($i=0;$i -lt 20;$i++){ if(!(Get-Process trcc-warframe-rs -EA 0)){ break }; Stop-Process -Name trcc-warframe-rs -Force -EA 0; Start-Sleep -Milliseconds 500 }"
 timeout /t 1 /nobreak >nul
 
-echo [2/4] Cai dat vao %INSTALL_DIR%...
+echo [2/4] Cai dat ban moi vao %INSTALL_DIR%...
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
-copy /Y "%SRC_EXE%" "%INSTALL_DIR%\trcc-warframe-rs.exe" >nul
+copy /Y "%SRC_EXE%" "%INSTALL_DIR%\trcc-warframe-rs.exe"
+if %errorlevel% neq 0 (
+    echo [ERROR] Khong the ghi de trcc-warframe-rs.exe! Hay thu dong moi phien dang chay roi chay lai.
+    pause
+    exit /b 1
+)
 if exist "%SRC_DIR%libusb-1.0.dll" copy /Y "%SRC_DIR%libusb-1.0.dll" "%INSTALL_DIR%\libusb-1.0.dll" >nul
 if exist "%SRC_DIR%pawnio\IntelMSR.bin" (
     if not exist "%INSTALL_DIR%\pawnio" mkdir "%INSTALL_DIR%\pawnio"
@@ -67,7 +74,7 @@ if exist "%SRC_DIR%ffmpeg.exe" (
     copy /Y "%USER_FFMPEG%" "%INSTALL_DIR%\ffmpeg.exe" >nul
 )
 
-echo [3/4] Dang ky Windows Boot Task (chay ngay khi bat may, truoc man hinh nhap mat khau)...
+echo [3/4] Dang ky Windows Boot Task (Priority 4, chay ngay truoc man hinh dang nhap)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$action = New-ScheduledTaskAction -Execute '%INSTALL_DIR%\trcc-warframe-rs.exe' -Argument '--watchdog --data-dir \"%USER_DATA_DIR%\"' -WorkingDirectory '%INSTALL_DIR%';" ^
   "$trigger = New-ScheduledTaskTrigger -AtStartup;" ^
@@ -75,9 +82,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$settings = New-ScheduledTaskSettingsSet -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew;" ^
   "Register-ScheduledTask -TaskName 'TRCC-Warframe-RS-Boot' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null;" ^
   "Start-ScheduledTask -TaskName 'TRCC-Warframe-RS-Boot';" ^
-  "Start-Sleep -Seconds 2;" ^
-  "$t = Get-ScheduledTask -TaskName 'TRCC-Warframe-RS-Boot';" ^
-  "Write-Host ('Trang thai Boot Task: ' + $t.State)"
+  "Start-Sleep -Seconds 3;" ^
+  "try { $st = Invoke-RestMethod 'http://127.0.0.1:18420/api/status' -TimeoutSec 3; Write-Host ('Da chay thanh cong: v' + $st.version + ' | ' + $st.device + ' | ' + $st.frame_ms + 'ms') -ForegroundColor Green } catch { Write-Host 'Boot Task da khoi dong (hay doi vai giay roi mo http://127.0.0.1:18420)' -ForegroundColor Yellow }"
 
 echo [4/4] Cap nhat icon System Tray sau khi dang nhap...
 if exist "%USER_STARTUP%\TRCC-Warframe-RS.lnk" del /F /Q "%USER_STARTUP%\TRCC-Warframe-RS.lnk" >nul 2>&1
@@ -92,9 +98,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 
 echo.
 echo ========================================================================
-echo  XONG! Man hinh LCD da chay ngay va se hien GIF tu luc bat may (truoc
-echo  man hinh nhap mat khau Windows), tu co PawnIO doc nhiet do CPU khong
-echo  can UAC, va tu khoi dong lai sau 1 phut neu co su co!
-echo  Giao dien dieu khien: http://127.0.0.1:18420
+echo  XONG! Giao dien dieu khien: http://127.0.0.1:18420
 echo ========================================================================
 pause
